@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.tgz
+ArabicSubKit.html
+*.log
+.env*
+.DS_Store

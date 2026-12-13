@@ -1,0 +1,40 @@
+{
+  "name": "arabicsubkit",
+  "version": "0.1.0",
+  "description": "Local Arabic subtitle decoding, bidirectional text and timing repair for SRT, WebVTT and ASS.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aulcard1/ArabicSubKit.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "arabicsubkit": "./bin/cli.mjs"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "licenses",
+    "NOTICE.md",
+    "README.ar.md",
+    "examples"
+  ],
+  "scripts": {
+    "build": "tsc && node demo/build.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3",
+    "esbuild": "0.25.12"
+  }
+}
