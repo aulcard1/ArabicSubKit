@@ -1,6 +1,6 @@
 {
   "name": "arabicsubkit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local Arabic subtitle decoding, bidirectional text and timing repair for SRT, WebVTT and ASS.",
   "type": "module",
   "license": "MIT",

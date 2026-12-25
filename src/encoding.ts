@@ -155,6 +155,7 @@ function assessCandidate(
   validUtf8: boolean,
 ): AssessedCandidate {
   let size = 0, content = 0, controlCount = 0, replacementCount = 0, printableCount = 0;
+  let letterCount = 0, arabicCount = 0;
   for (const character of text) {
     size++;
     const control = isControlCharacter(character);
@@ -163,15 +164,24 @@ function assessCandidate(
     if (/\s/u.test(character)) continue;
     content++;
     if (!control && character !== "\uFFFD") printableCount++;
+    if (/\p{L}/u.test(character)) {
+      letterCount++;
+      if (/\p{Script=Arabic}/u.test(character)) arabicCount++;
+    }
   }
   const denominator = Math.max(1, content);
-  const mojibakeCount = countMatches(text, /(?:Ã.|Â.|â.|Ø.|Ù.)/gu);
+  // A real accented letter alone (e.g. théâtre) is not evidence of a broken decode.
+  // Look for an actual continuation byte rendered as Latin-1 or Windows-1252.
+  // UTF-8 Arabic letters U+0621..U+063A and U+0641..U+064A misread via
+  // Windows-1256. Require a whole run: a lone ط followed by ، is legitimate.
+  const brokenArabicRuns = countMatches(text, /(?:ط[،\u00a2-\u00b9ھ؛]|ظ[پ‚ƒ„…†‡ˆ‰ٹ]){3,}/gu);
+  const mojibakeCount = brokenArabicRuns + countMatches(
+    text, /[ÃÂâØÙ][\u0080-\u00bf€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]/gu,
+  );
   const timestampCount =
-    countMatches(text, /\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->/gu) +
+    countMatches(text, /^[ \t]*(?:\d{1,5}:)?\d{2}:\d{2}[,.]\d{1,3}[ \t]*-->/gmu) +
     countMatches(text, /^Dialogue:[^\n]*,\d+:\d{2}:\d{2}\.\d{1,3},/gimu);
   const printableRatio = printableCount / denominator;
-  const letterCount = countMatches(text, /\p{L}/gu);
-  const arabicCount = countMatches(text, /\p{Script=Arabic}/gu);
   const arabicRatio = arabicCount / Math.max(1, letterCount);
 
   const arabicLanguage = isArabicLanguage(options.lang);
@@ -179,7 +189,7 @@ function assessCandidate(
   let score = 0.16 + printableRatio * 0.64;
   if (replacementCount > 0) score -= 0.32 + Math.min(0.4, replacementCount / denominator);
   score -= Math.min(0.5, (controlCount / Math.max(1, size)) * 6);
-  score -= Math.min(0.35, (mojibakeCount / denominator) * 8);
+  score -= brokenArabicRuns ? 0.35 : Math.min(0.35, (mojibakeCount / denominator) * 8);
   if (timestampCount > 0) score += 0.06;
   if (!options.lang?.trim() && arabicRatio >= 0.25) score += 0.03;
   if (hasDeclaredNonArabicLanguage && arabicRatio >= 0.25) score -= 0.08;
@@ -229,6 +239,36 @@ function withoutBom(bytes: Uint8Array, length: number): Uint8Array {
   return bytes.subarray(Math.min(length, bytes.length));
 }
 
+function probeUtf16(bytes: Uint8Array, options: SubtitleEncodingOptions): AssessedCandidate | null {
+  // BOM-less UTF-16 subtitle timestamps have an aligned zero every other byte.
+  // Even a strict UTF-8 decoder can accept all these bytes, including the NULs.
+  const limit = Math.min(bytes.length, 4096);
+  let little = 0, big = 0;
+  for (let i = 0; i + 1 < limit; i += 2) {
+    const a = bytes[i], b = bytes[i + 1];
+    if (a === 0 && b >= 0x20 && b <= 0x7e) big++;
+    if (b === 0 && a >= 0x20 && a <= 0x7e) little++;
+  }
+  if (Math.max(little, big) < 8 || Math.max(little, big) <= Math.min(little, big) * 4) return null;
+  const candidate = tryDecode(bytes, little > big ? "utf-16le" : "utf-16be", options, false);
+  return candidate && candidate.timestampCount > 0 ? candidate : null;
+}
+
+// A single short word may gain an undeserved lexical bonus from one
+// common letter pair or a diacritic. Only widen the tie range when both
+// Arabic decodings are viable and there is too little text to corroborate it.
+function plausibleShortArabic(candidate: AssessedCandidate): boolean {
+  if (candidate.timestampCount > 1 || candidate.score < HEALTHY_SCORE ||
+      candidate.replacementCount || candidate.controlCount || candidate.mojibakeCount) return false;
+  let letters = 0;
+  const sample = candidate.text.replace(/^WEBVTT[^\r\n]*/u, "").replace(/<[^<>]*>|\{[^{}]*\}/gu, "");
+  for (const c of sample) {
+    if (!/\p{L}/u.test(c)) continue;
+    if (!/\p{Script=Arabic}/u.test(c) || ++letters > 5) return false;
+  }
+  return letters > 0;
+}
+
 function publicCandidate(candidate: AssessedCandidate): SubtitleDecodeCandidate {
   const { text: _text, ...summary } = candidate;
   return summary;
@@ -248,8 +288,9 @@ export function decodeSubtitle(
         ? { encoding: "utf-8", length: 3 }
         : null;
 
+  const inferred = bom ? null : probeUtf16(bytes, options);
   let validUtf8 = false;
-  if (!bom || bom.encoding === "utf-8") {
+  if (!inferred && (!bom || bom.encoding === "utf-8")) {
     try {
       new TextDecoder("utf-8", { fatal: true }).decode(
         bom?.encoding === "utf-8" ? withoutBom(bytes, 3) : bytes,
@@ -266,7 +307,11 @@ export function decodeSubtitle(
 
   const candidates: AssessedCandidate[] = [];
   let selected: AssessedCandidate | null = null;
-  if (bom) {
+  const requested = options.encoding ? normalizeEncodingLabel(options.encoding) : undefined;
+  if (inferred) {
+    selected = inferred;
+    candidates.push(selected);
+  } else if (bom) {
     selected = tryDecode(withoutBom(bytes, bom.length), bom.encoding, options, validUtf8);
     if (selected) candidates.push(selected);
     diagnostics.push({
@@ -275,7 +320,6 @@ export function decodeSubtitle(
       message: `Decoded using the ${bom.encoding} byte-order mark.`,
     });
   } else {
-    const requested = options.encoding ? normalizeEncodingLabel(options.encoding) : undefined;
     const fallbackEncodings = isArabicLanguage(options.lang)
       ? ARABIC_SINGLE_BYTE_ENCODINGS
       : GENERAL_SINGLE_BYTE_ENCODINGS;
@@ -309,12 +353,18 @@ export function decodeSubtitle(
   }
 
   let ambiguousLegacy = false;
-  if (!bom && !options.encoding && isArabicLanguage(options.lang) && !validUtf8) {
+  const legacy = !selected.encoding.startsWith("utf-");
+  if (legacy && requested !== selected.encoding && isArabicLanguage(options.lang)) {
     const windows = candidates.find((candidate) => candidate.encoding === "windows-1256");
     const iso = candidates.find((candidate) => candidate.encoding === "iso-8859-6");
-    ambiguousLegacy = Boolean(
-      windows && iso && windows.text !== iso.text && Math.abs(windows.score - iso.score) < 0.012,
-    );
+    if (windows && iso && windows.text !== iso.text) {
+      const gap = Math.abs(windows.score - iso.score);
+      // A single matching pair can contribute 0.012. Stripping an accidental
+      // mark during scoring can even create a dictionary hit (هيا → مٍا).
+      const shortLimit = /\p{M}/u.test(selected.text) ? 0.06 : 0.012;
+      ambiguousLegacy = gap < 0.012 || (gap <= shortLimit + Number.EPSILON &&
+        plausibleShortArabic(windows) && plausibleShortArabic(iso));
+    }
     if (ambiguousLegacy) {
       diagnostics.push({
         code: "ambiguous-legacy-encoding",
@@ -324,7 +374,7 @@ export function decodeSubtitle(
     }
   }
 
-  if (!selected.encoding.startsWith("utf-")) {
+  if (legacy) {
     diagnostics.push({
       code: "legacy-encoding-selected",
       severity: "info",
@@ -348,16 +398,26 @@ export function decodeSubtitle(
     });
   }
 
+  // One bad byte can make the entire rest of an Arabic UTF-8 file look like
+  // printable CP1256. A run of intact UTF-8 Arabic letters is strong contrary
+  // evidence: the legacy decode would require three consecutive byte pairs.
+  const mixedEncoding = legacy && candidates.some(candidate =>
+    candidate.encoding === "utf-8" && /[\u0621-\u063a\u0641-\u064a]{3,}/u.test(candidate.text),
+  );
+  const cleanUnicode = !legacy && selected.mojibakeCount === 0 && selected.text.trim().length > 0;
   const healthy =
     !ambiguousLegacy &&
-    (selected.score >= HEALTHY_SCORE || (validUtf8 && selected.mojibakeCount === 0 && selected.text.trim().length > 0)) &&
+    !mixedEncoding &&
+    (selected.score >= HEALTHY_SCORE || cleanUnicode) &&
     selected.replacementCount === 0 &&
     selected.controlCount === 0;
   if (!healthy) {
     diagnostics.push({
       code: "low-decode-health",
       severity: "error",
-      message: `Subtitle decode health is low (${selected.score.toFixed(2)}).`,
+      message: mixedEncoding
+        ? "Arabic UTF-8 sequences conflict with the legacy decode. Check for damaged or mixed input."
+        : `Subtitle decode health is low (${selected.score.toFixed(2)}).`,
     });
   }
 

@@ -14,14 +14,22 @@ article{background:#112532;border:1px solid #2f4551;border-radius:18px;padding:2
 button,.pick,a,input,select{border:1px solid #476474;border-radius:9px;background:#183443;color:inherit;padding:9px 16px;font:inherit}
 button,.pick,a{cursor:pointer;font-weight:600}.pick,a{background:#88ebce;color:#092924;border-color:transparent;text-decoration:none}
 button:hover,.pick:hover,a:hover{filter:brightness(1.13)}input[type=number]{width:120px;direction:ltr}input[type=checkbox]{accent-color:#79e7cb;width:18px;height:18px;vertical-align:middle}
-#options{margin:22px 0}#status{color:#88ebce}#status[data-error=true]{color:#ffb29f}
+#options{margin:22px 0}#status{color:#88ebce;flex:1 1 340px}#status[data-error=true]{color:#ffb29f}
+#warning{color:#ffda92;margin-bottom:12px}input:disabled{opacity:.55}label:has(input:disabled){color:#90a7b8}
+#sync{background:#0f202b;border-radius:12px;padding:16px;margin-bottom:20px}
+#report{padding:12px 16px;margin-top:16px;background:#0c1c27;border-radius:10px}
+#report summary{color:#a6e9db;font-weight:600}
+#report pre{font:14px/1.9 "Segoe UI",Tahoma,sans-serif;max-height:260px}
+#report small{display:block;margin-block:8px}#report select{margin:4px;padding:4px 8px}
+#sync p{margin-bottom:12px;font-size:15px}.point{display:flex;align-items:center;gap:10px 20px;flex-wrap:wrap}
+.point+.point,#verify{margin-top:12px}.point label{display:flex;align-items:center;gap:8px}
 .preview{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:18px;margin-top:20px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;margin:6px 0 0;font:15px/1.8 Consolas,monospace}
-.preview pre{background:#0a1821;border-radius:12px;padding:15px;min-height:145px;max-height:320px;unicode-bidi:plaintext;text-align:start}
+.preview pre{font-family:"Segoe UI",Tahoma,sans-serif;font-size:16px;font-variant-numeric:tabular-nums;background:#0a1821;border-radius:12px;padding:15px;min-height:145px;max-height:320px;unicode-bidi:plaintext;text-align:start}
 details pre{font-size:12px;max-height:180px}summary{cursor:pointer}#filename{max-width:100%;overflow-wrap:anywhere}
 </style>
 <main>
-<header><b dir="ltr">Arabic<em>Sub</em>Kit</b><small>معالجة محلية بالكامل · 0.1.0</small></header>
+<header><b dir="ltr">Arabic<em>Sub</em>Kit</b><small>معالجة محلية بالكامل · 0.2.0</small></header>
 <h1>اضبط ترجمتك العربية</h1>
 <p>راجع الترميز واتجاه السطور والتوقيت، ثم احفظ نسخة جديدة بصيغة UTF-8.</p>
 <article>
@@ -32,10 +40,39 @@ details pre{font-size:12px;max-height:180px}summary{cursor:pointer}#filename{max
 </div>
 <div class="row" id="options">
 <label>الترميز <select id="encoding"><option value="">تلقائي</option><option>windows-1256</option><option>iso-8859-6</option></select></label>
-<label>إزاحة بالمللي ثانية <input type="number" id="shift" min="-86400000" max="86400000" step="1" value="0"></label>
-<label><input id="rtl" type="checkbox" checked> ضبط اتجاه العربية</label>
+<label>إزاحة بالمللي ثانية <input type="number" id="shift" min="-86400000" max="86400000" step="1" value="0" disabled></label>
+<label><input id="rtl" type="checkbox" checked> ضبط الاتجاه والترقيم</label>
+<label><input id="drift" type="checkbox" aria-controls="sync" disabled> تصحيح الانجراف بنقطتين</label>
 </div>
+<section id="sync" aria-label="مزامنة الترجمة بالفيديو" hidden>
+<p>إذا زاد فرق التوقيت مع المشاهدة، اختر جملتين تفصل بينهما دقيقة على الأقل في ملف الترجمة. اكتب وقت ظهور كل جملة ووقت نطقها في الفيديو بالثواني. تُضاف الإزاحة الثابتة بعد التصحيح.</p>
+<div class="point" role="group" aria-label="الجملة الأولى">
+<strong>الجملة الأولى</strong>
+<label>وقت الترجمة <input id="t1" type="number" min="0" step="any" placeholder="10"></label>
+<label>وقت الفيديو <input id="at1" type="number" min="0" step="any" placeholder="10.5"></label>
+</div>
+<div class="point" role="group" aria-label="الجملة الثانية">
+<strong>الجملة الثانية</strong>
+<label>وقت الترجمة <input id="t2" type="number" min="0" step="any" placeholder="130"></label>
+<label>وقت الفيديو <input id="at2" type="number" min="0" step="any" placeholder="131"></label>
+</div>
+<details id="verify">
+<summary>اختياري · تحقق من التوقيت بجملة بينهما</summary>
+<p>لن تغيّر هذه الجملة التصحيح. إذا اختلف وقتها المتوقع بأكثر من ٠٫٧٥ ثانية، سنوقف الحفظ لتراجع النقطتين أو نسخة الفيديو.</p>
+<div class="point">
+<label>وقت الترجمة <input id="testT" type="number" min="0" step="any" placeholder="70"></label>
+<label>وقت الفيديو <input id="testAt" type="number" min="0" step="any" placeholder="70.75"></label>
+</div>
+</details>
+</section>
+<p id="warning" role="alert" hidden></p>
 <div class="row"><span id="status" role="status">اختر ملفًا لعرض النتيجة.</span><a id="save" hidden>تنزيل النسخة</a></div>
+<details id="report" hidden>
+<summary id="readingTitle">فحص سهولة القراءة</summary>
+<label>حد السرعة <select id="speed"><option value="20">٢٠ حرفًا في الثانية</option><option value="17">١٧ حرفًا في الثانية</option><option value="23">٢٣ حرفًا في الثانية</option></select></label>
+<small>حدود إرشادية لقراءة النص الظاهر، حتى ٤٢ حرفًا في كل سطر وسطرين في المقطع. يُحسب الحرف مع تشكيله مرة واحدة. الفحص لا يغيّر النص أو توقيته.</small>
+<pre id="reading"></pre>
+</details>
 <div class="preview"><div>قبل التعديل <pre dir="auto" id="before">…</pre></div><div>بعد التعديل <pre dir="auto" id="after">…</pre></div></div>
 </article>
 <footer><small>المعاينة لأول ٤٠٠٠ حرف. الملف يبقى على جهازك.</small><details><summary>التراخيص</summary><pre dir="ltr"><!-- LICENSES --></pre></details></footer>
